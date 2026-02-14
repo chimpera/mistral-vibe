@@ -148,6 +148,7 @@ class ProviderConfig(BaseModel):
     api_style: str = "openai"
     backend: Backend = Backend.GENERIC
     reasoning_field_name: str = "reasoning_content"
+    retrieve_context: bool = False  # Enable/disable context window retrieval
 
 
 class _MCPBase(BaseModel):
@@ -251,6 +252,7 @@ class ModelConfig(BaseModel):
     temperature: float = 0.2
     input_price: float = 0.0  # Price per million input tokens
     output_price: float = 0.0  # Price per million output tokens
+    max_context: int | None = None  # Retrieved context window size
 
     @model_validator(mode="before")
     @classmethod
@@ -310,6 +312,7 @@ class VibeConfig(BaseSettings):
     autocopy_to_clipboard: bool = True
     displayed_workdir: str = ""
     auto_compact_threshold: int = 200_000
+    compact_threshold_ratio: float = 0.85  # Compact at 85% of context limit when using max_context
     context_warnings: bool = False
     auto_approve: bool = False
     system_prompt_id: str = "cli"
@@ -598,6 +601,39 @@ class VibeConfig(BaseSettings):
     def load(cls, **overrides: Any) -> VibeConfig:
         cls._migrate()
         return cls(**(overrides or {}))
+
+    async def populate_model_contexts(self) -> None:
+        """Retrieve max_context for models from providers with retrieve_context=True."""
+        import asyncio
+        import logging
+
+        logger = logging.getLogger(__name__)
+
+        async def retrieve_for_provider(provider: ProviderConfig) -> None:
+            if not getattr(provider, 'retrieve_context', False):
+                logger.debug(f"Skipping provider {provider.name}: retrieve_context=False")
+                return
+            if provider.backend != Backend.GENERIC:
+                logger.debug(f"Skipping provider {provider.name}: backend={provider.backend}")
+                return
+
+            from vibe.core.llm.backend.generic import GenericBackend
+
+            try:
+                logger.info(f"Retrieving contexts for provider {provider.name}...")
+                async with GenericBackend(provider=provider, timeout=10.0) as backend:
+                    contexts = await backend.retrieve_model_context()
+                    logger.info(f"Retrieved contexts for {provider.name}: {contexts}")
+                    for model in self.models:
+                        if model.provider == provider.name and model.name in contexts:
+                            model.max_context = contexts[model.name]
+                            logger.info(f"Set max_context={model.max_context} for {model.name}")
+                        elif model.provider == provider.name:
+                            logger.debug(f"Model {model.name} not found in contexts (available: {list(contexts.keys())})")
+            except Exception as e:
+                logger.warning(f"Context retrieval failed for {provider.name}: {e}")
+
+        await asyncio.gather(*[retrieve_for_provider(p) for p in self.providers])
 
     @classmethod
     def create_default(cls) -> dict[str, Any]:

@@ -290,8 +290,20 @@ class VibeApp(App):  # noqa: PLR0904
         context_progress = self.query_one(ContextProgress)
 
         def update_context_progress(stats: AgentStats) -> None:
+            # Get max_context from active model if available
+            max_context = None
+            try:
+                active_model = self.config.get_active_model()
+                if hasattr(active_model, 'max_context') and active_model.max_context:
+                    max_context = active_model.max_context
+            except ValueError:
+                pass
+
+            # For display, show the full context limit (not minus buffer)
+            # For compact threshold calculation, the buffer is applied in agent_loop
+            display_limit = max_context or self.config.auto_compact_threshold
             context_progress.tokens = TokenState(
-                max_tokens=self.config.auto_compact_threshold,
+                max_tokens=display_limit,
                 current_tokens=stats.context_tokens,
             )
 
