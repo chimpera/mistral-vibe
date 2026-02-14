@@ -447,3 +447,9 @@ class GenericBackend:
         if self._owns_client and self._client:
             await self._client.aclose()
             self._client = None
+
+    async def retrieve_model_context(self) -> dict[str, int]:
+        """Retrieve context window sizes from /models endpoint."""
+        from vibe.core.llm.context_retriever import ContextRetriever
+        retriever = ContextRetriever(provider=self._provider, timeout=10.0)
+        return await retriever.retrieve_models()

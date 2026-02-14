@@ -309,13 +309,24 @@ class AgentLoop:
         if self._max_price is not None:
             self.middleware_pipeline.add(PriceLimitMiddleware(self._max_price))
 
-        if self.config.auto_compact_threshold > 0:
+        # Get max_context from active model if available
+        max_context = None
+        try:
+            active_model = self.config.get_active_model()
+            if hasattr(active_model, 'max_context') and active_model.max_context:
+                max_context = int(active_model.max_context * self.config.compact_threshold_ratio)
+        except ValueError:
+            pass
+
+        # Use model's (max_context * ratio) or fall back to config threshold
+        compact_threshold = max_context or self.config.auto_compact_threshold
+        if compact_threshold > 0:
             self.middleware_pipeline.add(
-                AutoCompactMiddleware(self.config.auto_compact_threshold)
+                AutoCompactMiddleware(compact_threshold)
             )
             if self.config.context_warnings:
                 self.middleware_pipeline.add(
-                    ContextWarningMiddleware(0.5, self.config.auto_compact_threshold)
+                    ContextWarningMiddleware(0.5, compact_threshold)
                 )
 
         self.middleware_pipeline.add(PlanAgentMiddleware(lambda: self.agent_profile))
@@ -691,7 +702,6 @@ class AgentLoop:
         tool_choice = self.format_handler.get_tool_choice()
         try:
             start_time = time.perf_counter()
-            usage = LLMUsage()
             chunk_agg = LLMChunk(message=LLMMessage(role=Role.assistant))
             async for chunk in self.backend.complete_streaming(
                 model=active_model,
@@ -710,7 +720,6 @@ class AgentLoop:
                 )
                 processed_chunk = LLMChunk(message=processed_message, usage=chunk.usage)
                 chunk_agg += processed_chunk
-                usage += chunk.usage or LLMUsage()
                 yield processed_chunk
             end_time = time.perf_counter()
 
@@ -718,7 +727,7 @@ class AgentLoop:
                 raise AgentLoopLLMResponseError(
                     "Usage data missing in final chunk of streamed completion"
                 )
-            self._update_stats(usage=usage, time_seconds=end_time - start_time)
+            self._update_stats(usage=chunk_agg.usage, time_seconds=end_time - start_time)
 
             self.messages.append(chunk_agg.message)
 

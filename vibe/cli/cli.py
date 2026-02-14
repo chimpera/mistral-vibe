@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import sys
 
 from rich import print as rprint
@@ -132,6 +133,7 @@ def run_cli(args: argparse.Namespace) -> None:
     try:
         initial_agent_name = get_initial_agent_name(args)
         config = load_config_or_exit()
+        asyncio.run(config.populate_model_contexts())
 
         if args.enabled_tools:
             config.enabled_tools = args.enabled_tools
