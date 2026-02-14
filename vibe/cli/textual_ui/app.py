@@ -307,6 +307,11 @@ class VibeApp(App):  # noqa: PLR0904
                 current_tokens=stats.context_tokens,
             )
 
+        def refresh_context_display() -> None:
+            """Refresh context display after config/model change."""
+            update_context_progress(self.agent_loop.stats)
+
+        self._refresh_context_display = refresh_context_display
         self.agent_loop.stats.add_listener("context_tokens", update_context_progress)
         self.agent_loop.stats.trigger_listeners()
 
@@ -848,6 +853,25 @@ class VibeApp(App):  # noqa: PLR0904
             if self._banner:
                 self._banner.set_state(base_config, self.agent_loop.skill_manager)
             await self._mount_and_scroll(UserCommandMessage("Configuration reloaded."))
+            # Refresh context display after model change
+            if hasattr(self, '_refresh_context_display'):
+                # Re-query widgets in case they were reset
+                context_progress = self.query_one(ContextProgress)
+                if context_progress:
+                    stats = self.agent_loop.stats
+                    try:
+                        active_model = self.config.get_active_model()
+                        if hasattr(active_model, 'max_context') and active_model.max_context:
+                            max_context = active_model.max_context
+                        else:
+                            max_context = None
+                    except ValueError:
+                        max_context = None
+                    display_limit = max_context or self.config.auto_compact_threshold
+                    context_progress.tokens = TokenState(
+                        max_tokens=display_limit,
+                        current_tokens=stats.context_tokens,
+                    )
         except Exception as e:
             await self._mount_and_scroll(
                 ErrorMessage(
